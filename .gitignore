@@ -1,0 +1,42 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+dist/
+build/
+*.egg
+.venv/
+venv/
+env/
+
+# Environment
+.env
+
+# Data (large files)
+data/raw/creditcard.csv
+data/processed/*.csv
+data/fraud_decisions.db
+data/chroma_db/
+
+# Model artifacts
+models/*.pkl
+models/*.json
+models/*.bin
+
+# Reports
+reports/*.json
+reports/*.html
+reports/*.png
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Docker
+docker-compose.override.yml

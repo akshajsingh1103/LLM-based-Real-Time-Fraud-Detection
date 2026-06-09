@@ -1,0 +1,108 @@
+# ============================================================
+# Fraud Analysis Copilot — Docker Compose
+# ============================================================
+# Usage:
+#   docker-compose up -d redpanda          # Start streaming infra only
+#   docker-compose up -d                   # Start all services
+#   docker-compose down -v                 # Tear down everything
+
+version: "3.8"
+
+services:
+  # ── Redpanda (Kafka-compatible, single binary) ──────────────
+  redpanda:
+    image: docker.redpanda.com/redpandadata/redpanda:v24.1.1
+    container_name: redpanda
+    command:
+      - redpanda
+      - start
+      - --smp=1
+      - --memory=256M
+      - --overprovisioned
+      - --kafka-addr=internal://0.0.0.0:9092,external://0.0.0.0:19092
+      - --advertise-kafka-addr=internal://redpanda:9092,external://localhost:19092
+      - --pandaproxy-addr=internal://0.0.0.0:8082,external://0.0.0.0:18082
+      - --advertise-pandaproxy-addr=internal://redpanda:8082,external://localhost:18082
+      - --mode=dev-container
+    ports:
+      - "19092:19092"   # Kafka external
+      - "18082:18082"   # HTTP Proxy
+    volumes:
+      - redpanda_data:/var/lib/redpanda/data
+    healthcheck:
+      test: ["CMD", "rpk", "cluster", "health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ── Redpanda Console (optional monitoring UI) ───────────────
+  redpanda-console:
+    image: docker.redpanda.com/redpandadata/console:v2.4.5
+    container_name: redpanda-console
+    depends_on:
+      redpanda:
+        condition: service_healthy
+    ports:
+      - "8080:8080"
+    environment:
+      CONFIG_FILEPATH: ""
+      KAFKA_BROKERS: redpanda:9092
+    profiles:
+      - monitoring
+
+  # ── Scoring Service (FastAPI) ───────────────────────────────
+  scoring-service:
+    build:
+      context: .
+      dockerfile: Dockerfile.scoring
+    container_name: scoring-service
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./models:/app/models:ro
+      - ./data:/app/data:ro
+    environment:
+      - USE_SHAP=${USE_SHAP:-false}
+      - FRAUD_THRESHOLD=${FRAUD_THRESHOLD:-0.5}
+      - REVIEW_THRESHOLD=${REVIEW_THRESHOLD:-0.3}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import httpx; httpx.get('http://localhost:8000/health').raise_for_status()"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+
+  # ── LLM Service (FastAPI) ──────────────────────────────────
+  llm-service:
+    build:
+      context: .
+      dockerfile: Dockerfile.llm
+    container_name: llm-service
+    ports:
+      - "8001:8001"
+    volumes:
+      - ./data:/app/data
+    env_file:
+      - .env
+    environment:
+      - CHROMA_PERSIST_DIR=/app/data/chroma_db
+      - DATABASE_PATH=/app/data/fraud_decisions.db
+
+  # ── Streamlit Dashboard ─────────────────────────────────────
+  streamlit-ui:
+    build:
+      context: .
+      dockerfile: Dockerfile.ui
+    container_name: streamlit-ui
+    ports:
+      - "8501:8501"
+    volumes:
+      - ./data:/app/data
+    environment:
+      - SCORING_SERVICE_URL=http://scoring-service:8000
+      - LLM_SERVICE_URL=http://llm-service:8001
+      - DATABASE_PATH=/app/data/fraud_decisions.db
+    depends_on:
+      - scoring-service
+
+volumes:
+  redpanda_data:
